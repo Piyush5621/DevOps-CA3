@@ -5,7 +5,7 @@ provider "aws" {
     tags = {
       Project   = "Automated-Web-Server-Monitoring"
       ManagedBy = "Terraform"
-      Owner     = "Parth Patidar"
+      Owner     = "Piyush Kumar"
       Course    = "INT333"
     }
   }

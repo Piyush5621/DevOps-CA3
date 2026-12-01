@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # Cleanup Script for Automated Web Server & Monitoring System
-# Author: Parth Patidar | Reg. No.: 12316831 | Course: INT333
+# Author: Piyush Kumar | Reg. No.: 12326933 | Course: INT333
 # Project: Automated Web Server Configuration and Monitoring System
 # ==============================================================================
 set -euo pipefail

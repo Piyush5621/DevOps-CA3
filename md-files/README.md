@@ -1,7 +1,7 @@
 # Gemini Build Specification
 
 **Project:** Automated Web Server Configuration and Monitoring System Using Terraform, Puppet, Ansible and Nagios Core  
-**Owner:** Parth Patidar | **Reg. No.:** 12316831 | **Course:** INT333  
+**Owner:** Piyush Kumar | **Reg. No.:** 12326933 | **Course:** INT333  
 **Target effort:** approximately 8 hours
 
 This specification is based on the submitted four-page synopsis. Read `AGENT_INSTRUCTIONS.md` first.

@@ -12,8 +12,8 @@
       <h1>DevOps Web Server Configuration and Monitoring</h1>
       <p class="subtitle">Automated Multi-Tool Deployment & Continuous Monitoring Demonstration</p>
       <div class="meta-badge">
-        <span><strong>Student:</strong> Parth Patidar</span> |
-        <span><strong>Reg. No.:</strong> 12316831</span> |
+        <span><strong>Student:</strong> Piyush Kumar</span> |
+        <span><strong>Reg. No.:</strong> 12326933</span> |
         <span><strong>Course:</strong> INT333</span>
       </div>
     </div>
@@ -65,11 +65,55 @@
         </div>
       </div>
     </section>
+
+    <section class="card">
+      <h2>How the Project Works (End-to-End Workflow)</h2>
+      <p class="flow-intro">From provisioning an empty cloud server to serving this page and healing outages automatically:</p>
+
+      <div class="flow-steps">
+        <div class="flow-step">
+          <span class="step-num">1</span>
+          <h3>Terraform Provisions</h3>
+          <p>Creates the Ubuntu EC2 instance, opens ports 22, 80, and 8080, generates <code>id_rsa</code>, and writes Ansible's <code>inventory.ini</code>.</p>
+        </div>
+        <div class="flow-arrow" aria-hidden="true">&#8594;</div>
+        <div class="flow-step">
+          <span class="step-num">2</span>
+          <h3>Ansible Deploys</h3>
+          <p>Connects via SSH, installs Puppet &amp; Nagios Core, copies <code>index.html</code> &amp; <code>style.css</code>, and sets Apache UI to port 8080.</p>
+        </div>
+        <div class="flow-arrow" aria-hidden="true">&#8594;</div>
+        <div class="flow-step">
+          <span class="step-num">3</span>
+          <h3>Puppet Enforces</h3>
+          <p>Runs <code>site.pp</code> to guarantee Nginx is installed, enabled, and actively serving this website on port 80.</p>
+        </div>
+        <div class="flow-arrow" aria-hidden="true">&#8594;</div>
+        <div class="flow-step">
+          <span class="step-num">4</span>
+          <h3>Nagios Monitors</h3>
+          <p>Checks <code>GET /</code> on port 80 every minute and shows live service health on the dashboard at port 8080.</p>
+        </div>
+      </div>
+
+      <div class="heal-box">
+        <h3>Self-Healing Loop (Failure &amp; Recovery)</h3>
+        <div class="heal-track">
+          <span class="heal-pill heal-down">Nginx Stops</span>
+          <span class="heal-sep">&#8594;</span>
+          <span class="heal-pill heal-alert">Nagios Detects CRITICAL</span>
+          <span class="heal-sep">&#8594;</span>
+          <span class="heal-pill heal-fix">Event Handler Runs Puppet</span>
+          <span class="heal-sep">&#8594;</span>
+          <span class="heal-pill heal-ok">Nginx Restored (OK)</span>
+        </div>
+      </div>
+    </section>
   </main>
 
   <footer>
     <div class="container">
-      <p>&copy; 2026 Parth Patidar (Reg. No. 12316831). Automated DevOps Web Server & Monitoring Project.</p>
+      <p>&copy; 2026 Piyush Kumar (Reg. No. 12326933). Automated DevOps Web Server &amp; Monitoring Project.</p>
     </div>
   </footer>
 </body>
