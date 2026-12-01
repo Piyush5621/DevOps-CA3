@@ -214,6 +214,13 @@
       tags:
         - nagios
 
+    - name: Enable Nagios4 Apache CGI configuration
+      command: a2enconf nagios4-cgi
+      register: a2enconf_nagios
+      changed_when: "'already enabled' not in a2enconf_nagios.stdout"
+      tags:
+        - nagios
+
     - name: Restart Apache2 service on port 8080
       service:
         name: apache2

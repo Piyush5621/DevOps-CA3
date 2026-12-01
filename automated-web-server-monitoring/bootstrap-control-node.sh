@@ -12,7 +12,7 @@ echo "=========================================================="
 
 # Update system
 sudo apt-get update -y
-sudo apt-get install -y curl unzip git software-properties-common python3 python3-pip
+sudo apt-get install -y curl wget gnupg lsb-release unzip git software-properties-common python3 python3-pip
 
 # Install AWS CLI v2 if not present
 if ! command -v aws &> /dev/null; then

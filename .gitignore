@@ -7,6 +7,7 @@
 *.env
 *.pem
 *.key
+*_accessKeys.csv
 id_rsa
 id_rsa.pub
 
