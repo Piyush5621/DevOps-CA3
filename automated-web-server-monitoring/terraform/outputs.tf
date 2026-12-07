@@ -1,30 +1,34 @@
 output "instance_id" {
-  description = "EC2 target instance ID"
+  description = "EC2 managed web server instance ID"
   value       = aws_instance.web.id
 }
 
 output "public_ip" {
-  description = "Public IPv4 address of the target server"
+  description = "Public IPv4 address of the managed web server"
   value       = aws_instance.web.public_ip
 }
 
+output "private_ip" {
+  description = "Private IPv4 address of the managed web server"
+  value       = aws_instance.web.private_ip
+}
+
 output "public_dns" {
-  description = "Public DNS hostname of the target server"
+  description = "Public DNS hostname of the managed web server"
   value       = aws_instance.web.public_dns
 }
 
 output "website_url" {
-  description = "URL to access the live static website"
+  description = "URL to access the live website and monitoring dashboard"
   value       = "http://${aws_instance.web.public_ip}/"
 }
 
-output "nagios_url" {
-  description = "URL to access the Nagios Core monitoring web interface"
-  value       = "http://${aws_instance.web.public_ip}:8080/nagios/"
+output "nrpe_endpoint" {
+  description = "NRPE agent endpoint on the managed web server"
+  value       = "${aws_instance.web.public_ip}:5666"
 }
 
 output "ssh_command" {
-  description = "Command to SSH into the instance"
+  description = "Command to SSH into the managed web server from Control Node"
   value       = "ssh -i id_rsa ubuntu@${aws_instance.web.public_ip}"
 }
-

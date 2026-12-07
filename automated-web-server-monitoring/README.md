@@ -1,113 +1,71 @@
-# Automated Web Server Configuration and Monitoring System
+# Automated Cloud Infrastructure Deployment, Monitoring and Self-Healing System
 
-**Author:** Piyush Kumar | **Reg. No.:** 12326933 | **Course:** INT333  
-**Project:** Automated Web Server Configuration and Monitoring System Using Terraform, Puppet, Ansible and Nagios Core
+**Author:** Piyush Kumar | **Reg. No.:** 12326933 | **Roll No.:** 32 | **Course:** INT333 — DevOps  
+**Project:** Automated Cloud Infrastructure Deployment, Monitoring and Self-Healing System Using Terraform, Ansible, Puppet, Nagios Core and NRPE
 
 ---
 
-## 1. Project Overview & Architecture
-This project demonstrates an end-to-end automated DevOps infrastructure and delivery pipeline.
+## 1. Two-Node Architecture
 
 ```text
-Operator / Presentation Client (Control Node)
-       |
-       | Terraform (Infrastructure as Code)
-       v
-One Ubuntu Target Server (AWS EC2 t3.micro, ap-south-1)
-       |
-       +-- Puppet Manifest (Enforces Nginx package, config, service running)
-       |
-       +-- Ansible Playbook (Deploys responsive static website artifacts)
-       |
-       +-- Nginx Web Server (Port 80: serves static website)
-       |
-       +-- Nagios Core (Port 8080: polls HTTP availability and alerts on failure)
+Control & Monitoring Server (Existing EC2)
+ ├── Terraform (provisions Managed Web Server + restricted SG + inventory)
+ ├── Ansible (configures both nodes idempotently over SSH)
+ ├── Nagios Core + Apache2 (:8080) + check_nrpe
+ └── Controlled Self-Healing Handler (restricted SSH -> heal-nginx.sh)
+        │
+        │  TCP 5666 (NRPE), TCP 80 (HTTP), TCP 22 (SSH)
+        v
+Managed Web Server (AWS EC2 t3.micro, Ubuntu 24.04)
+ ├── Nginx (:80) serving live HTML/CSS/JS dashboard
+ ├── Puppet (site.pp + systemd timer every 5 min for drift correction)
+ └── nagios-nrpe-server (:5666) + custom plugins (CPU, Mem, Disk, Nginx, Puppet, Uptime)
 ```
 
-### Strict Separation of Tool Responsibilities
+### Tool Responsibilities
 | Tool | Dedicated Responsibility |
 |---|---|
-| **Terraform** | Provisions AWS EC2 instance, security group rules (22, 80, 8080), and key pair. |
-| **Puppet** | Desired state configuration: ensures Nginx package installation and active service state. |
-| **Ansible** | Orchestrates deployment prerequisites, static website files (`index.html`, `style.css`). |
-| **Nagios Core** | Performs active polling on HTTP port 80; web dashboard accessible on port 8080. |
-| **Git** | Tracks source code, playbooks, manifests, and verification logs without committing secrets. |
+| **Terraform** | Provisions Managed Web Server EC2, restricts SSH (22) & NRPE (5666) to Control Node IP, generates `id_rsa` and `ansible/inventory.ini`. |
+| **Ansible** | Configures Managed Web Server (Puppet, Nginx, website, NRPE) and Control Node (Nagios Core, Apache2 on 8080, NRPE client, healing keys). |
+| **Puppet** | Desired-state engine: enforces `nginx` package, `/etc/nginx/sites-available/default`, and running `nginx` service every 5 minutes via systemd timer. |
+| **Nagios Core + NRPE** | Monitors HTTP, SSH, NRPE, CPU, Memory, Disk, Nginx service, Puppet freshness, and Uptime; triggers Puppet self-healing on HARD CRITICAL. |
+| **Nginx** | Serves the live HTML/CSS/JS monitoring dashboard on port 80. |
+| **Git** | Tracks source code, playbooks, manifests, tests, and evidence without committing secrets or state. |
 
 ---
 
-## 2. Directory Structure
-```text
-automated-web-server-monitoring/
-├── README.md
-├── bootstrap-control-node.sh
-├── cleanup.sh
-├── terraform/
-│   ├── versions.tf
-│   ├── provider.tf
-│   ├── variables.tf
-│   ├── main.tf
-│   └── outputs.tf
-├── ansible/
-│   ├── ansible.cfg
-│   ├── inventory.ini.example
-│   ├── playbook.yml
-│   └── group_vars/webservers.yml
-├── puppet/
-│   └── manifests/site.pp
-├── nagios/
-│   ├── README.md
-│   └── configs/web-server.cfg
-└── website/
-    ├── index.html
-    └── style.css
-```
+## 2. Quick Start (On Control & Monitoring EC2)
 
----
-
-## 3. Quick Start & Execution Guide
-
-### Step 1: Provision Infrastructure with Terraform
+### Prerequisites
+Run once on a fresh Control Node EC2:
 ```bash
-cd terraform
-terraform init
-terraform plan
-terraform apply
+./bootstrap-control-node.sh
+aws configure
 ```
 
-### Step 2: Deploy Configuration and Website with Ansible
+### Single-Command Deployment
 ```bash
-cd ../ansible
-ansible-playbook playbook.yml
+cd automated-web-server-monitoring
+export NAGIOS_ADMIN_PASS="YourStrongPasswordHere"
+./deploy.sh
 ```
 
-### Step 3: Access Live Services
-- **Website**: `http://<TARGET_PUBLIC_IP>/`
-- **Nagios Web UI**: `http://<TARGET_PUBLIC_IP>:8080/nagios/` (User: `nagiosadmin`, Password: `DevopsAdmin2026!`)
+### Check Live Status
+```bash
+./status.sh
+```
 
----
+### Run Automated Tests
+```bash
+# Safe / non-destructive checks
+./tests/run-tests.sh
 
-## 4. Controlled Failure and Recovery Testing
-To demonstrate active monitoring:
-1. Stop Nginx:
-   ```bash
-   ssh -i id_rsa ubuntu@<TARGET_PUBLIC_IP> "sudo systemctl stop nginx"
-   ```
-   *Nagios HTTP check transitions from OK to CRITICAL.*
-2. Recover Nginx:
-   ```bash
-   ssh -i id_rsa ubuntu@<TARGET_PUBLIC_IP> "sudo systemctl start nginx"
-   ```
-   *Nagios HTTP check recovers from CRITICAL back to OK.*
+# Full end-to-end checks (includes Puppet drift test & Nginx stop/heal test)
+./tests/run-tests.sh --disruptive
+```
 
----
-
-## 5. Teardown & Safe Cleanup
-To terminate all AWS EC2 resources and purge all local runtime-generated files (`id_rsa`, `inventory.ini`, `*.tfstate`):
+### Safe Cleanup
 ```bash
 ./cleanup.sh
 ```
-Or manually via Terraform:
-```bash
-cd terraform && terraform destroy -auto-approve
-```
-
+Preserves `terraform.tfstate` if `terraform destroy` fails so AWS resources are never orphaned.
