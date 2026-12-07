@@ -1,61 +1,16 @@
 # Testing and Acceptance Checklist
 
-Record actual results in `evidence/test-results.md`. Mark each PASS, FAIL, BLOCKED or NOT RUN. Include command, output, timestamp and interpretation. Never invent results.
+All automated tests are implemented in `automated-web-server-monitoring/tests/` and recorded in [`automated-web-server-monitoring/evidence/test-results.md`](../automated-web-server-monitoring/evidence/test-results.md).
 
-## Terraform
-- [ ] `terraform fmt -check` passes.
-- [ ] `terraform init` completes.
-- [ ] `terraform validate` passes.
-- [ ] Plan reviewed.
-- [ ] One real infrastructure target provisioned, or blocker documented.
-- [ ] Output/address recorded without secrets.
-- [ ] Cleanup instructions documented; no automatic destroy.
+## Automated Test Suites
+- `tests/test-security.sh` — Checks no hard-coded Nagios password, `host_key_checking = True`, `dont_blame_nrpe=0`, Git secret hygiene, and safe cleanup state preservation.
+- `tests/test-deployment.sh` — Runs `terraform fmt -check`, `terraform validate`, `ansible-playbook --syntax-check`, and verifies HTTP 200 on `/` and `/status.json`.
+- `tests/test-monitoring.sh` — Runs `nagios4 -v /etc/nagios4/nagios.cfg` and verifies `nagios4` and `apache2` services are active.
+- `tests/test-nrpe.sh` — Verifies `check_nrpe` handshake and all 6 remote checks (`check_cpu_util`, `check_mem_util`, `check_disk_root`, `check_nginx_service`, `check_puppet_freshness`, `check_uptime`).
+- `tests/test-puppet.sh` — Validates `site.pp` syntax, `puppet-enforce.timer`, and (with `--disruptive`) tests configuration drift injection and restoration.
+- `tests/test-recovery.sh` — (With `--disruptive`) Stops Nginx, waits for Nagios `HARD CRITICAL` + Puppet self-healing, and measures restoration time until HTTP 200 returns.
 
-## Ansible and website
-- [ ] Inventory parses.
-- [ ] Playbook syntax check passes.
-- [ ] Playbook runs successfully.
-- [ ] Second run is repeatable/idempotent.
-- [ ] Nginx serves intended page.
-- [ ] `curl -I http://TARGET/` returns successful HTTP status.
-- [ ] Expected project heading appears in page content.
-
-## Puppet
-- [ ] Manifest syntax validates.
-- [ ] First `puppet apply` succeeds.
-- [ ] Nginx package installed.
-- [ ] Nginx enabled and active.
-- [ ] Second apply demonstrates idempotence or explains remaining changes.
-- [ ] Website works after Puppet apply.
-- [ ] No conflict with Ansible-managed website files.
-
-## Nagios Core
-- [ ] Nagios installed and service running.
-- [ ] Configuration validates.
-- [ ] HTTP plugin exists and is executable.
-- [ ] Host/service check targets actual website.
-- [ ] Dashboard shows actual HTTP service as OK.
-- [ ] UI access appropriately restricted.
-
-## Failure and recovery
-- [ ] Record initial Nginx and Nagios state.
-- [ ] Stop Nginx on the project target.
-- [ ] Wait for Nagios check.
-- [ ] Confirm HTTP check changes to CRITICAL/expected failure state.
-- [ ] Record evidence and timestamp.
-- [ ] Start Nginx.
-- [ ] Wait for next check.
-- [ ] Confirm HTTP returns to OK.
-- [ ] Record evidence and timestamp.
-
-If check scheduling or permissions prevent observation, document it; do not mark PASS.
-
-## Git and documentation
-- [ ] README explains architecture, prerequisites, setup and commands.
-- [ ] Test results recorded.
-- [ ] Limitations documented.
-- [ ] No credentials, private keys or Terraform state committed.
-- [ ] Git status reviewed.
-
-## Final acceptance
-The end-to-end deployment and HTTP monitoring must work, and failure/recovery must be observed. If Terraform provisioning is blocked, disclose it clearly rather than claiming full completion.
+## Latest Verified Run (2026-12-06T14:57:36Z)
+- **Result:** 24/24 PASS, 0 FAIL
+- **Puppet Drift Restoration:** PASS (reverted `# DRIFT TEST` in `/etc/nginx/sites-available/default`)
+- **End-to-End Self-Healing:** PASS (Nginx restored to HTTP 200 in **76 seconds**)

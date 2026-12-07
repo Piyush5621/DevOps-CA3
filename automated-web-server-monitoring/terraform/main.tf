@@ -35,10 +35,13 @@ resource "local_sensitive_file" "private_key" {
   file_permission = "0600"
 }
 
-# Security Group: HTTP (80), Nagios Web UI (8080), SSH (22)
+# Security Group for Managed Web Server:
+# - HTTP (80) open for public website access
+# - SSH (22) restricted to allowed_ssh_cidr
+# - NRPE (5666) restricted to control_node_cidr (never 0.0.0.0/0)
 resource "aws_security_group" "web" {
   name        = "devops-web-server-sg"
-  description = "Security group for DevOps automated web server and monitoring"
+  description = "Security group for DevOps Managed Web Server (HTTP, restricted SSH & NRPE)"
 
   ingress {
     description = "SSH administrative access"
@@ -49,7 +52,7 @@ resource "aws_security_group" "web" {
   }
 
   ingress {
-    description = "HTTP traffic for static website"
+    description = "HTTP traffic for static website and dashboard"
     from_port   = 80
     to_port     = 80
     protocol    = "tcp"
@@ -57,11 +60,11 @@ resource "aws_security_group" "web" {
   }
 
   ingress {
-    description = "Nagios Core web UI access"
-    from_port   = 8080
-    to_port     = 8080
+    description = "NRPE monitoring from Control/Monitoring Server only"
+    from_port   = 5666
+    to_port     = 5666
     protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
+    cidr_blocks = [var.control_node_cidr]
   }
 
   egress {
@@ -73,11 +76,12 @@ resource "aws_security_group" "web" {
   }
 
   tags = {
-    Name = "devops-web-server-sg"
+    Name        = "devops-web-server-sg"
+    Environment = var.environment
   }
 }
 
-# Provision the single real Ubuntu target server
+# Provision the single Ubuntu Managed Web Server
 resource "aws_instance" "web" {
   ami                         = data.aws_ami.ubuntu.id
   instance_type               = var.instance_type
@@ -92,17 +96,21 @@ resource "aws_instance" "web" {
   }
 
   tags = {
-    Name = var.instance_name
+    Name        = var.instance_name
+    Environment = var.environment
+    Role        = "managed-web-server"
   }
 }
 
-# Automatically generate the Ansible inventory with the provisioned EC2 Public IP
+# Automatically generate the Ansible inventory with Control/Monitoring node + Managed Web Server
 resource "local_file" "ansible_inventory" {
   content         = <<-EOT
+    [monitoring]
+    control-node ansible_connection=local
+
     [webservers]
-    target-node ansible_host=${aws_instance.web.public_ip} ansible_user=ubuntu ansible_ssh_private_key_file=../id_rsa
+    target-node ansible_host=${aws_instance.web.public_ip} ansible_private_ip=${aws_instance.web.private_ip} ansible_user=ubuntu ansible_ssh_private_key_file=../id_rsa
   EOT
   filename        = "${path.module}/../ansible/inventory.ini"
   file_permission = "0644"
 }
-

@@ -1,20 +1,97 @@
 ---
-- name: Automated Web Server Deployment and Monitoring Configuration
+# ==============================================================================
+# Play 0: Prepare Control/Monitoring Node SSH Healing Key & Control IP
+# ==============================================================================
+- name: Prepare Monitoring Control Node Identity
+  hosts: monitoring
+  become: true
+  gather_facts: true
+
+  tasks:
+    - name: Install Nagios Core, NRPE plugin, Monitoring Plugins, and Apache2 on Control Node
+      apt:
+        update_cache: true
+        cache_valid_time: 3600
+        pkg:
+          - nagios4
+          - nagios-nrpe-plugin
+          - monitoring-plugins-basic
+          - apache2
+          - apache2-utils
+        state: present
+      tags: [keys, nagios, nrpe]
+
+    - name: Ensure Nagios keys directory exists
+      file:
+        path: /etc/nagios4/keys
+        state: directory
+        owner: nagios
+        group: nagios
+        mode: '0700'
+      tags: [keys, nagios]
+
+    - name: Generate dedicated SSH keypair for Nagios self-healing (if missing)
+      command: ssh-keygen -t ed25519 -N "" -f {{ heal_key_path }} -C "nagios-self-healing"
+      args:
+        creates: "{{ heal_key_path }}"
+      tags: [keys, nagios]
+
+    - name: Ensure healing private key permissions are restricted to nagios user
+      file:
+        path: "{{ heal_key_path }}"
+        owner: nagios
+        group: nagios
+        mode: '0600'
+      tags: [keys, nagios]
+
+    - name: Read healing public key
+      slurp:
+        src: "{{ heal_key_path }}.pub"
+      register: heal_pubkey_raw
+      tags: [keys, nagios]
+
+    - name: Detect Control Node public IP for NRPE allowed_hosts
+      uri:
+        url: https://checkip.amazonaws.com
+        return_content: true
+      register: control_public_ip_resp
+      changed_when: false
+      failed_when: false
+      tags: [keys, nrpe]
+
+    - name: Set Control Node facts for webservers play
+      set_fact:
+        heal_pubkey: "{{ heal_pubkey_raw.content | b64decode | trim }}"
+        control_node_public_ip: "{{ (control_public_ip_resp.content | default('') | trim) }}"
+        control_node_private_ip: "{{ ansible_default_ipv4.address | default('127.0.0.1') }}"
+      tags: [keys, nrpe]
+
+# ==============================================================================
+# Play 1: Configure Managed Web Server (Puppet, Nginx, Website, NRPE)
+# ==============================================================================
+- name: Configure Managed Web Server
   hosts: webservers
   become: true
   gather_facts: true
 
   vars:
-    web_doc_root: /var/www/html
-    web_user: www-data
-    web_group: www-data
-    local_website_src: ../website
-    puppet_manifest_dest: /etc/puppet/code/environments/production/manifests/site.pp
-    nagios_admin_user: nagiosadmin
-    nagios_admin_pass: DevopsAdmin2026!
+    ctrl_pub_ip: "{{ hostvars['control-node']['control_node_public_ip'] | default('') }}"
+    ctrl_priv_ip: "{{ hostvars['control-node']['control_node_private_ip'] | default('') }}"
+    heal_pubkey: "{{ hostvars['control-node']['heal_pubkey'] }}"
+
+  handlers:
+    - name: Reload systemd daemon
+      systemd:
+        daemon_reload: true
+
+    - name: Restart NRPE server
+      service:
+        name: nagios-nrpe-server
+        state: restarted
+        enabled: true
 
   tasks:
-    - name: Update apt cache and install core prerequisites
+    - name: Update apt cache and install prerequisites + NRPE server
       apt:
         update_cache: true
         cache_valid_time: 3600
@@ -22,10 +99,10 @@
           - curl
           - git
           - puppet
-          - apache2-utils
+          - nagios-nrpe-server
+          - monitoring-plugins-basic
         state: present
-      tags:
-        - prerequisites
+      tags: [prerequisites, nrpe, puppet]
 
     - name: Ensure Puppet manifests directory exists
       file:
@@ -34,27 +111,63 @@
         owner: root
         group: root
         mode: '0755'
-      tags:
-        - puppet
+      tags: [puppet]
 
-    - name: Copy Puppet manifest to target
+    - name: Copy Puppet manifest to managed server
       copy:
         src: ../puppet/manifests/site.pp
         dest: "{{ puppet_manifest_dest }}"
         owner: root
         group: root
         mode: '0644'
-      tags:
-        - puppet
+      register: puppet_manifest_copy
+      tags: [puppet]
 
-    - name: Execute Puppet to enforce Nginx package, config, and running state
-      command: puppet apply {{ puppet_manifest_dest }}
-      register: puppet_first_run
-      changed_when: "'Notice: Applied catalog' in puppet_first_run.stdout"
-      tags:
-        - puppet
+    - name: Validate Puppet manifest syntax before applying
+      command: puppet parser validate {{ puppet_manifest_dest }}
+      changed_when: false
+      tags: [puppet]
 
-    - name: Deploy static website files (Ansible-owned)
+    - name: Install Puppet periodic enforcement wrapper script
+      copy:
+        src: ../puppet/scripts/puppet-enforce.sh
+        dest: /usr/local/sbin/puppet-enforce.sh
+        owner: root
+        group: root
+        mode: '0755'
+      tags: [puppet]
+
+    - name: Install Puppet systemd service and timer
+      copy:
+        src: "../puppet/systemd/{{ item }}"
+        dest: "/etc/systemd/system/{{ item }}"
+        owner: root
+        group: root
+        mode: '0644'
+      loop:
+        - puppet-enforce.service
+        - puppet-enforce.timer
+      notify: Reload systemd daemon
+      tags: [puppet]
+
+    - name: Flush handlers before enabling Puppet timer
+      meta: flush_handlers
+      tags: [puppet]
+
+    - name: Enable and start Puppet periodic enforcement timer
+      systemd:
+        name: puppet-enforce.timer
+        enabled: true
+        state: started
+      tags: [puppet]
+
+    - name: Run Puppet enforcement to ensure Nginx package, config, and service
+      command: /usr/local/sbin/puppet-enforce.sh {{ puppet_manifest_dest }}
+      register: puppet_run
+      changed_when: false
+      tags: [puppet]
+
+    - name: Deploy dashboard website files (Ansible-owned)
       copy:
         src: "{{ local_website_src }}/{{ item }}"
         dest: "{{ web_doc_root }}/{{ item }}"
@@ -64,83 +177,182 @@
       loop:
         - index.html
         - style.css
-      tags:
-        - deploy
-        - web
+        - app.js
+      tags: [deploy, web]
 
-    - name: Verify Nginx is serving the website locally on target
+    - name: Verify Nginx serves the website locally on port 80
       uri:
         url: http://127.0.0.1/
         return_content: true
         status_code: 200
       register: webpage_content
       failed_when: "'DevOps Web Server Configuration and Monitoring' not in webpage_content.content"
-      tags:
-        - verify
+      tags: [verify, web]
 
-    - name: Install Nagios Core and Monitoring Plugins
-      apt:
-        pkg:
-          - nagios4
-          - nagios-plugins
-          - monitoring-plugins-basic
-          - apache2
+    - name: Ensure custom NRPE plugins directory exists
+      file:
+        path: /usr/local/lib/nagios/plugins
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+      tags: [nrpe]
+
+    - name: Deploy custom NRPE monitoring plugins
+      copy:
+        src: "../nagios/plugins/{{ item }}"
+        dest: "/usr/local/lib/nagios/plugins/{{ item }}"
+        owner: root
+        group: root
+        mode: '0755'
+      loop:
+        - check_cpu_util.sh
+        - check_mem_util.sh
+        - check_nginx_service.sh
+        - check_puppet_freshness.sh
+        - check_uptime.sh
+      notify: Restart NRPE server
+      tags: [nrpe]
+
+    - name: Ensure NRPE disables arbitrary command arguments (dont_blame_nrpe=0)
+      lineinfile:
+        path: /etc/nagios/nrpe.cfg
+        regexp: '^#?dont_blame_nrpe='
+        line: 'dont_blame_nrpe=0'
+      notify: Restart NRPE server
+      tags: [nrpe]
+
+    - name: Restrict NRPE allowed_hosts to localhost and Control/Monitoring Node
+      lineinfile:
+        path: /etc/nagios/nrpe.cfg
+        regexp: '^allowed_hosts='
+        line: "allowed_hosts=127.0.0.1,::1{% if ctrl_pub_ip %},{{ ctrl_pub_ip }}{% endif %}{% if ctrl_priv_ip and ctrl_priv_ip != ctrl_pub_ip %},{{ ctrl_priv_ip }}{% endif %}"
+      notify: Restart NRPE server
+      tags: [nrpe]
+
+    - name: Deploy fixed NRPE monitoring command definitions
+      copy:
+        src: ../nagios/nrpe/devops_checks.cfg
+        dest: /etc/nagios/nrpe.d/devops_checks.cfg
+        owner: root
+        group: root
+        mode: '0644'
+      notify: Restart NRPE server
+      tags: [nrpe]
+
+    - name: Deploy local Nginx self-healing script
+      copy:
+        src: ../nagios/scripts/heal-nginx.sh
+        dest: /usr/local/sbin/heal-nginx.sh
+        owner: root
+        group: root
+        mode: '0755'
+      tags: [healing]
+
+    - name: Configure restricted sudoers for self-healing and status.json updates
+      copy:
+        dest: /etc/sudoers.d/devops_healing
+        content: |
+          ubuntu ALL=(root) NOPASSWD: /usr/local/sbin/heal-nginx.sh, /bin/mv /tmp/status.json.new /var/www/html/status.json, /bin/chmod 0644 /var/www/html/status.json
+        owner: root
+        group: root
+        mode: '0440'
+        validate: '/usr/sbin/visudo -cf %s'
+      tags: [healing]
+
+    - name: Authorize Control Node Nagios healing key on Managed Web Server
+      authorized_key:
+        user: ubuntu
         state: present
-      tags:
-        - nagios
+        key: "{{ heal_pubkey }}"
+      tags: [healing, keys]
 
-    - name: Configure Apache to listen on port 8080 (leaving port 80 dedicated to Nginx)
+# ==============================================================================
+# Play 2: Configure Control & Monitoring Server (Nagios Core, NRPE Client, Apache)
+# ==============================================================================
+- name: Configure Nagios Core & NRPE Client on Control Node
+  hosts: monitoring
+  become: true
+  gather_facts: true
+
+  vars:
+    target_server_ip: "{{ hostvars['target-node']['ansible_host'] }}"
+
+  handlers:
+    - name: Reload systemd daemon
+      systemd:
+        daemon_reload: true
+
+    - name: Restart Apache2
+      service:
+        name: apache2
+        state: restarted
+        enabled: true
+
+    - name: Validate and restart Nagios4
+      command: nagios4 -v /etc/nagios4/nagios.cfg
+      changed_when: false
+      notify: Restart Nagios4 service
+
+    - name: Restart Nagios4 service
+      service:
+        name: nagios4
+        state: restarted
+        enabled: true
+
+  tasks:
+    - name: Validate NAGIOS_ADMIN_PASS is provided
+      assert:
+        that:
+          - nagios_admin_pass | length >= 8
+        fail_msg: "Set NAGIOS_ADMIN_PASS environment variable (min 8 chars) before running playbook, or run ./deploy.sh."
+      tags: [nagios]
+
+    - name: Configure Apache to listen on port 8080
       lineinfile:
         path: /etc/apache2/ports.conf
         regexp: '^Listen 80$'
-        line: 'Listen 8080'
-      register: apache_ports
-      tags:
-        - nagios
+        line: 'Listen {{ nagios_port }}'
+      notify: Restart Apache2
+      tags: [nagios]
 
     - name: Update Apache default VirtualHost to port 8080
       lineinfile:
         path: /etc/apache2/sites-available/000-default.conf
         regexp: '^<VirtualHost \*:80>'
-        line: '<VirtualHost *:8080>'
-      register: apache_vhost
-      tags:
-        - nagios
+        line: '<VirtualHost *:{{ nagios_port }}>'
+      notify: Restart Apache2
+      tags: [nagios]
 
     - name: Enable Apache CGI module for Nagios web interface
       command: a2enmod cgi
       register: a2enmod_cgi
       changed_when: "'already enabled' not in a2enmod_cgi.stdout"
-      tags:
-        - nagios
+      notify: Restart Apache2
+      tags: [nagios]
 
-    - name: Ensure Nagios event handlers are enabled in nagios.cfg
+    - name: Disable default localhost checks in nagios.cfg (Control Node is not the web server)
+      lineinfile:
+        path: /etc/nagios4/nagios.cfg
+        regexp: '^cfg_file=/etc/nagios4/objects/localhost\.cfg'
+        line: '#cfg_file=/etc/nagios4/objects/localhost.cfg'
+      tags: [nagios]
+
+    - name: Enable Nagios event handlers in nagios.cfg
       lineinfile:
         path: /etc/nagios4/nagios.cfg
         regexp: '^enable_event_handlers='
         line: 'enable_event_handlers=1'
-      tags:
-        - nagios
+      notify: Validate and restart Nagios4
+      tags: [nagios, healing]
 
-    - name: Increase Nagios event handler timeout to 60 seconds
+    - name: Set Nagios event handler timeout to 60 seconds
       lineinfile:
         path: /etc/nagios4/nagios.cfg
         regexp: '^event_handler_timeout='
         line: 'event_handler_timeout=60'
-      tags:
-        - nagios
-
-    - name: Allow nagios user to execute Puppet and manage services with sudo without password
-      copy:
-        dest: /etc/sudoers.d/nagios_restart_nginx
-        content: |
-          nagios ALL=(ALL) NOPASSWD: /usr/bin/puppet, /opt/puppetlabs/bin/puppet, /usr/bin/systemctl start nginx, /usr/bin/systemctl restart nginx
-        owner: root
-        group: root
-        mode: '0440'
-        validate: '/usr/sbin/visudo -cf %s'
-      tags:
-        - nagios
+      notify: Validate and restart Nagios4
+      tags: [nagios, healing]
 
     - name: Ensure Nagios eventhandlers directory exists
       file:
@@ -149,37 +361,51 @@
         owner: nagios
         group: nagios
         mode: '0755'
-      tags:
-        - nagios
+      tags: [nagios, healing]
 
-    - name: Deploy Nagios automated self-healing event handler script
+    - name: Deploy Nagios controlled self-healing event handler script
       copy:
         src: ../nagios/scripts/restart-nginx.sh
         dest: /usr/lib/nagios/plugins/eventhandlers/restart-nginx.sh
         owner: nagios
         group: nagios
         mode: '0755'
-      tags:
-        - nagios
+      tags: [nagios, healing]
 
-    - name: Configure Nagios monitoring target for Web Server
+    - name: Ensure Nagios healing state directory exists
+      file:
+        path: /var/lib/nagios-healing
+        state: directory
+        owner: nagios
+        group: nagios
+        mode: '0755'
+      tags: [nagios, healing]
+
+    - name: Deploy Nagios host and NRPE service definitions
       copy:
         src: ../nagios/configs/web-server.cfg
         dest: /etc/nagios4/conf.d/web-server.cfg
         owner: root
         group: root
         mode: '0644'
-      register: nagios_conf
-      tags:
-        - nagios
+      register: nagios_cfg_copy
+      tags: [nagios, nrpe]
 
-    - name: Set up Nagios admin credentials file
+    - name: Substitute Managed Web Server IP in Nagios config
+      replace:
+        path: /etc/nagios4/conf.d/web-server.cfg
+        regexp: 'TARGET_SERVER_IP'
+        replace: '{{ target_server_ip }}'
+      notify: Validate and restart Nagios4
+      tags: [nagios, nrpe]
+
+    - name: Configure Nagios web UI credentials (htpasswd)
       command: htpasswd -b -c /etc/nagios4/htpasswd.users {{ nagios_admin_user }} {{ nagios_admin_pass }}
+      no_log: true
       changed_when: false
-      tags:
-        - nagios
+      tags: [nagios]
 
-    - name: Configure Apache authentication and alias for Nagios web interface
+    - name: Configure Apache CGI & Basic Auth for Nagios UI
       copy:
         dest: /etc/apache2/conf-available/nagios4-cgi.conf
         content: |
@@ -210,36 +436,97 @@
         owner: root
         group: root
         mode: '0644'
-      register: nagios_apache_conf
-      tags:
-        - nagios
+      notify: Restart Apache2
+      tags: [nagios]
 
     - name: Enable Nagios4 Apache CGI configuration
       command: a2enconf nagios4-cgi
       register: a2enconf_nagios
       changed_when: "'already enabled' not in a2enconf_nagios.stdout"
-      tags:
-        - nagios
+      notify: Restart Apache2
+      tags: [nagios]
 
-    - name: Restart Apache2 service on port 8080
-      service:
-        name: apache2
-        state: restarted
-        enabled: true
-      tags:
-        - nagios
+    - name: Deploy dashboard status.json generator script
+      copy:
+        src: ../nagios/scripts/generate-status-json.sh
+        dest: /usr/local/sbin/generate-status-json.sh
+        owner: root
+        group: root
+        mode: '0755'
+      tags: [nagios, web]
 
-    - name: Validate Nagios configuration syntax
+    - name: Install systemd service and timer to sync status.json every minute
+      copy:
+        dest: "/etc/systemd/system/devops-status-sync.service"
+        content: |
+          [Unit]
+          Description=Generate and push sanitized Nagios status.json to Web Server
+          After=nagios4.service
+
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/local/sbin/generate-status-json.sh {{ target_server_ip }} {{ heal_key_path }}
+        owner: root
+        group: root
+        mode: '0644'
+      notify: Reload systemd daemon
+      tags: [nagios, web]
+
+    - name: Install systemd timer for status.json sync
+      copy:
+        dest: "/etc/systemd/system/devops-status-sync.timer"
+        content: |
+          [Unit]
+          Description=Sync Nagios status.json to Web Server every 60s
+
+          [Timer]
+          OnBootSec=30s
+          OnUnitActiveSec=60s
+          Unit=devops-status-sync.service
+
+          [Install]
+          WantedBy=timers.target
+        owner: root
+        group: root
+        mode: '0644'
+      notify: Reload systemd daemon
+      tags: [nagios, web]
+
+    - name: Flush handlers to start Apache2
+      meta: flush_handlers
+      tags: [nagios]
+
+    - name: Validate Nagios4 configuration before restart
       command: nagios4 -v /etc/nagios4/nagios.cfg
-      register: nagios_validation
       changed_when: false
-      tags:
-        - nagios
+      tags: [nagios]
 
-    - name: Restart Nagios4 service
+    - name: Restart Nagios4 service so web-server.cfg is loaded
       service:
         name: nagios4
         state: restarted
         enabled: true
-      tags:
-        - nagios
+      tags: [nagios]
+
+    - name: Enable and start status.json sync timer
+      systemd:
+        name: devops-status-sync.timer
+        enabled: true
+        state: started
+      tags: [nagios, web]
+
+    - name: Verify NRPE connectivity from Control Node to Managed Web Server
+      command: /usr/lib/nagios/plugins/check_nrpe -H {{ target_server_ip }} -t 10
+      register: nrpe_verify
+      changed_when: false
+      tags: [verify, nrpe]
+
+    - name: Display NRPE verification output
+      debug:
+        var: nrpe_verify.stdout
+      tags: [verify, nrpe]
+
+    - name: Trigger initial status.json sync
+      command: /usr/local/sbin/generate-status-json.sh {{ target_server_ip }} {{ heal_key_path }}
+      changed_when: false
+      tags: [verify, web]
