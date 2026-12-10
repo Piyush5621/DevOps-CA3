@@ -298,11 +298,18 @@
         enabled: true
 
   tasks:
-    - name: Validate NAGIOS_ADMIN_PASS is provided
+    - name: Check if Nagios web UI htpasswd file already exists
+      stat:
+        path: /etc/nagios4/htpasswd.users
+      register: nagios_htpasswd_file
+      tags: [nagios]
+
+    - name: Validate NAGIOS_ADMIN_PASS is provided (required on initial setup)
       assert:
         that:
           - nagios_admin_pass | length >= 8
         fail_msg: "Set NAGIOS_ADMIN_PASS environment variable (min 8 chars) before running playbook, or run ./deploy.sh."
+      when: not nagios_htpasswd_file.stat.exists or (nagios_admin_pass | length > 0)
       tags: [nagios]
 
     - name: Configure Apache to listen on port 8080
@@ -401,6 +408,7 @@
 
     - name: Configure Nagios web UI credentials (htpasswd)
       command: htpasswd -b -c /etc/nagios4/htpasswd.users {{ nagios_admin_user }} {{ nagios_admin_pass }}
+      when: nagios_admin_pass | length >= 8
       no_log: true
       changed_when: false
       tags: [nagios]
