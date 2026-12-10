@@ -33,7 +33,7 @@ if [[ ${5:-devops-web-server} =~ ^devops-web-server-[0-9]+$ ]]; then
 fi
 HEAL_KEY="/etc/nagios4/keys/nagios_heal_key"
 
-COOLDOWN_SECS=120
+COOLDOWN_SECS=30
 WINDOW_SECS=900
 MAX_ATTEMPTS=3
 
@@ -54,6 +54,11 @@ log_msg "Event received: host=${TARGET_HOST} state=${STATE} type=${STATETYPE} at
 if [ "$STATE" != "CRITICAL" ] || [ "$STATETYPE" != "HARD" ]; then
     if [ "$STATE" = "OK" ] && [ "$STATETYPE" = "HARD" ]; then
         log_msg "Service recovered (HARD OK)."
+        cat > "$STATE_FILE" <<EOF
+LAST_HEAL_EPOCH=0
+WINDOW_START_EPOCH=${NOW_EPOCH}
+ATTEMPT_COUNT=0
+EOF
     fi
     exit 0
 fi
