@@ -21,11 +21,11 @@ if [ ! -d "$TF_DIR" ] || [ ! -f "${TF_DIR}/terraform.tfstate" ]; then
 fi
 
 cd "$TF_DIR"
-INSTANCE_ID=$(terraform output -raw instance_id 2>/dev/null || echo "Unknown")
-PUBLIC_IP=$(terraform output -raw public_ip 2>/dev/null || echo "Unknown")
-
-echo "Target EC2 Instance ID : ${INSTANCE_ID}"
-echo "Target Public IP       : ${PUBLIC_IP}"
+echo "Managed web servers:"
+if ! terraform output web_servers 2>/dev/null; then
+    terraform output instance_id 2>/dev/null || echo "Instance ID unavailable"
+    terraform output public_ip 2>/dev/null || echo "Public IP unavailable"
+fi
 echo ""
 echo "[+] Generating destruction plan..."
 terraform plan -destroy

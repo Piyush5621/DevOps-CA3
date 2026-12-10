@@ -44,6 +44,9 @@ aws configure
 ```
 
 ### Single-Command Deployment
+
+To manage two web servers, set `web_server_count = 2` in your existing `terraform/terraform.tfvars`, alongside your control-node CIDR settings. The default is one. Preview count changes with `terraform plan`. Decreasing the count removes the highest-numbered servers. After apply, `terraform output web_servers` lists every instance. Rerun the Ansible playbook after resizing to update Nagios. The original scalar outputs and disruptive demo test select the first server.
+
 ```bash
 cd automated-web-server-monitoring
 export NAGIOS_ADMIN_PASS="YourStrongPasswordHere"

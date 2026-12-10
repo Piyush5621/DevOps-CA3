@@ -103,34 +103,28 @@ log "[OK] Terraform phase completed in ${TF_DURATION}s."
 
 # 5. Extract Target IP and Wait for SSH
 cd "$TF_DIR"
-TARGET_IP=$(terraform output -raw public_ip)
-if [ -z "$TARGET_IP" ]; then
-    log "[ERROR] Could not read public_ip from Terraform outputs."
-    exit 1
+if ! targets=$(terraform output -json web_servers 2>/dev/null | python3 -c 'import json, sys; print("\n".join(s["public_ip"] for s in json.load(sys.stdin)))' 2>/dev/null); then
+    targets=$(terraform output -raw public_ip)
 fi
-log "[+] Managed Web Server Public IP: ${TARGET_IP}"
-
-log "[+] Waiting for SSH on ${TARGET_IP}:22 (timeout 180s)..."
-SSH_READY=false
-for i in $(seq 1 36); do
-    if ssh -i "${SCRIPT_DIR}/id_rsa" -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new "ubuntu@${TARGET_IP}" "echo ready" >/dev/null 2>&1; then
-        SSH_READY=true
-        break
-    fi
-    sleep 5
-done
-
-if [ "$SSH_READY" = false ]; then
-    log "[ERROR] Timed out waiting for SSH on ${TARGET_IP}."
-    exit 1
-fi
-
-# Populate known_hosts so Ansible host_key_checking=True succeeds
+mapfile -t TARGET_IPS <<< "$targets"
 mkdir -p ~/.ssh
 chmod 700 ~/.ssh
-ssh-keygen -R "$TARGET_IP" >/dev/null 2>&1 || true
-ssh-keyscan -H "$TARGET_IP" >> ~/.ssh/known_hosts 2>/dev/null
-log "[OK] SSH ready and host key added to ~/.ssh/known_hosts."
+for TARGET_IP in "${TARGET_IPS[@]}"; do
+    log "[+] Waiting for SSH on ${TARGET_IP}:22 (timeout 180s)..."
+    SSH_READY=false
+    for i in $(seq 1 36); do
+        if ssh -i "${SCRIPT_DIR}/id_rsa" -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new "ubuntu@${TARGET_IP}" "echo ready" >/dev/null 2>&1; then
+            SSH_READY=true
+            break
+        fi
+        sleep 5
+    done
+
+    if [ "$SSH_READY" = false ]; then
+        log "[ERROR] Timed out waiting for SSH on ${TARGET_IP}."
+        exit 1
+    fi
+done
 
 # 6. Run Ansible Playbook
 ANS_START=$(date +%s)
@@ -142,26 +136,31 @@ ansible-inventory -i inventory.ini --list >/dev/null
 ansible-playbook -i inventory.ini --syntax-check playbook.yml
 
 log "[+] Running Ansible playbook..."
+
 ansible-playbook -i inventory.ini playbook.yml
+
+
 ANS_END=$(date +%s)
 ANS_DURATION=$((ANS_END - ANS_START))
 log "[OK] Ansible phase completed in ${ANS_DURATION}s."
 
 # 7. End-to-End Verification
-log "[+] Verifying HTTP website on http://${TARGET_IP}/ ..."
-HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 "http://${TARGET_IP}/" || true)
-if [ "$HTTP_CODE" != "200" ]; then
-    log "[ERROR] Website returned HTTP ${HTTP_CODE} instead of 200."
-    exit 1
-fi
+for TARGET_IP in "${TARGET_IPS[@]}"; do
+    log "[+] Verifying HTTP website on http://${TARGET_IP}/ ..."
+    HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 "http://${TARGET_IP}/" || true)
+    if [ "$HTTP_CODE" != "200" ]; then
+        log "[ERROR] Website returned HTTP ${HTTP_CODE} instead of 200."
+        exit 1
+    fi
 
-log "[+] Verifying NRPE checks from Control Node..."
-/usr/lib/nagios/plugins/check_nrpe -H "$TARGET_IP" -t 10
-/usr/lib/nagios/plugins/check_nrpe -H "$TARGET_IP" -c check_cpu_util
-/usr/lib/nagios/plugins/check_nrpe -H "$TARGET_IP" -c check_mem_util
-/usr/lib/nagios/plugins/check_nrpe -H "$TARGET_IP" -c check_disk_root
-/usr/lib/nagios/plugins/check_nrpe -H "$TARGET_IP" -c check_nginx_service
-/usr/lib/nagios/plugins/check_nrpe -H "$TARGET_IP" -c check_puppet_freshness
+    log "[+] Verifying NRPE checks from Control Node..."
+    /usr/lib/nagios/plugins/check_nrpe -H "$TARGET_IP" -t 10
+    /usr/lib/nagios/plugins/check_nrpe -H "$TARGET_IP" -c check_cpu_util
+    /usr/lib/nagios/plugins/check_nrpe -H "$TARGET_IP" -c check_mem_util
+    /usr/lib/nagios/plugins/check_nrpe -H "$TARGET_IP" -c check_disk_root
+    /usr/lib/nagios/plugins/check_nrpe -H "$TARGET_IP" -c check_nginx_service
+    /usr/lib/nagios/plugins/check_nrpe -H "$TARGET_IP" -c check_puppet_freshness
+done
 
 CTRL_PUB=$(curl -s --max-time 5 https://checkip.amazonaws.com || echo "<CONTROL_NODE_IP>")
 TOTAL_END=$(date +%s)
@@ -170,7 +169,9 @@ TOTAL_DURATION=$((TOTAL_END - TOTAL_START))
 log "=========================================================="
 log " Deployment Complete! Total Time: ${TOTAL_DURATION}s"
 log "   Terraform: ${TF_DURATION}s | Ansible: ${ANS_DURATION}s"
-log "   Website URL:   http://${TARGET_IP}/"
+for TARGET_IP in "${TARGET_IPS[@]}"; do
+    log "   Website URL:   http://${TARGET_IP}/"
+    log "   NRPE Endpoint: ${TARGET_IP}:5666"
+done
 log "   Nagios UI URL: http://${CTRL_PUB}:8080/nagios/"
-log "   NRPE Endpoint: ${TARGET_IP}:5666"
 log "=========================================================="

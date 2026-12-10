@@ -81,8 +81,14 @@ resource "aws_security_group" "web" {
   }
 }
 
-# Provision the single Ubuntu Managed Web Server
+moved {
+  from = aws_instance.web
+  to   = aws_instance.web[0]
+}
+
 resource "aws_instance" "web" {
+  count = var.web_server_count
+
   ami                         = data.aws_ami.ubuntu.id
   instance_type               = var.instance_type
   key_name                    = aws_key_pair.deployer.key_name
@@ -96,7 +102,7 @@ resource "aws_instance" "web" {
   }
 
   tags = {
-    Name        = var.instance_name
+    Name        = count.index == 0 ? var.instance_name : "${var.instance_name}-${count.index + 1}"
     Environment = var.environment
     Role        = "managed-web-server"
   }
@@ -109,7 +115,9 @@ resource "local_file" "ansible_inventory" {
     control-node ansible_connection=local
 
     [webservers]
-    target-node ansible_host=${aws_instance.web.public_ip} ansible_private_ip=${aws_instance.web.private_ip} ansible_user=ubuntu ansible_ssh_private_key_file=../id_rsa
+    %{for index, server in aws_instance.web~}
+    ${index == 0 ? "target-node" : "target-node-${index + 1}"} ansible_host=${server.public_ip} ansible_private_ip=${server.private_ip} ansible_user=ubuntu ansible_ssh_private_key_file=../id_rsa
+    %{endfor~}
   EOT
   filename        = "${path.module}/../ansible/inventory.ini"
   file_permission = "0644"

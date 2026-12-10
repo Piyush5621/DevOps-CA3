@@ -59,3 +59,14 @@ variable "key_pair_name" {
   description = "Name of the AWS Key Pair to create"
   default     = "devops-web-server-key"
 }
+
+variable "web_server_count" {
+  type        = number
+  description = "Number of managed web servers"
+  default     = 1
+
+  validation {
+    condition     = var.web_server_count >= 1 && floor(var.web_server_count) == var.web_server_count
+    error_message = "web_server_count must be a positive whole number."
+  }
+}

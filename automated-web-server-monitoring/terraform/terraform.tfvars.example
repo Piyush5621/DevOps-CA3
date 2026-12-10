@@ -10,3 +10,4 @@ environment       = "academic-demo"
 allowed_ssh_cidr  = "203.0.113.10/32"
 control_node_cidr = "203.0.113.10/32"
 key_pair_name     = "devops-web-server-key"
+web_server_count  = 1

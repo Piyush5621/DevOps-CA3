@@ -11,9 +11,14 @@ TARGET_HOST="${1:-}"
 SSH_KEY="${2:-/etc/nagios4/keys/nagios_heal_key}"
 STATUS_DAT="/var/lib/nagios4/status.dat"
 HISTORY_FILE="/var/lib/nagios-healing/history.log"
-OUT_JSON="/tmp/devops_status.json"
+HOST_NAME="${3:-devops-web-server}"
+if [[ $HOST_NAME =~ ^devops-web-server-[0-9]+$ ]]; then
+    HISTORY_FILE="/var/lib/nagios-healing/${HOST_NAME}.history.log"
+fi
+OUT_JSON=$(mktemp) || exit 1
+trap 'rm -f "$OUT_JSON"' EXIT
 
-python3 - "$STATUS_DAT" "$HISTORY_FILE" "$OUT_JSON" <<'PYEOF'
+python3 - "$STATUS_DAT" "$HISTORY_FILE" "$OUT_JSON" "$HOST_NAME" <<'PYEOF'
 import json
 import os
 import re
@@ -21,7 +26,7 @@ import sys
 import time
 from datetime import datetime, timezone
 
-status_dat_path, history_path, out_path = sys.argv[1:4]
+status_dat_path, history_path, out_path, host_name = sys.argv[1:5]
 
 def parse_nagios_status(path):
     services = {}
@@ -38,10 +43,10 @@ def parse_nagios_status(path):
                 current_type = line.split()[0]
                 block = {}
             elif line == "}":
-                if current_type == "hoststatus" and block.get("host_name") == "devops-web-server":
+                if current_type == "hoststatus" and block.get("host_name") == host_name:
                     st = int(block.get("current_state", 3))
                     host_state = {0: "UP", 1: "DOWN", 2: "UNREACHABLE"}.get(st, "UNKNOWN")
-                elif current_type == "servicestatus" and block.get("host_name") == "devops-web-server":
+                elif current_type == "servicestatus" and block.get("host_name") == host_name:
                     desc = block.get("service_description", "")
                     st = int(block.get("current_state", 3))
                     state_str = {0: "OK", 1: "WARNING", 2: "CRITICAL", 3: "UNKNOWN"}.get(st, "UNKNOWN")

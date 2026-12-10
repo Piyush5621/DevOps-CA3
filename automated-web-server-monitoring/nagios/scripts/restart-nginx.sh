@@ -26,6 +26,11 @@ STATE_DIR="/var/lib/nagios-healing"
 STATE_FILE="${STATE_DIR}/cooldown.state"
 LOG_FILE="/var/log/nagios-healing.log"
 HISTORY_FILE="${STATE_DIR}/history.log"
+if [[ ${5:-devops-web-server} =~ ^devops-web-server-[0-9]+$ ]]; then
+    LOCK_FILE="${STATE_DIR}/$5.lock"
+    STATE_FILE="${STATE_DIR}/$5.state"
+    HISTORY_FILE="${STATE_DIR}/$5.history.log"
+fi
 HEAL_KEY="/etc/nagios4/keys/nagios_heal_key"
 
 COOLDOWN_SECS=120
