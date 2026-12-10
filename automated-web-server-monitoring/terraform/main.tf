@@ -40,8 +40,12 @@ resource "local_sensitive_file" "private_key" {
 # - SSH (22) restricted to allowed_ssh_cidr
 # - NRPE (5666) restricted to control_node_cidr (never 0.0.0.0/0)
 resource "aws_security_group" "web" {
-  name        = "devops-web-server-sg"
+  name_prefix = "devops-web-server-sg-"
   description = "Security group for DevOps Managed Web Server (HTTP, restricted SSH & NRPE)"
+
+  lifecycle {
+    create_before_destroy = true
+  }
 
   ingress {
     description = "SSH administrative access"
