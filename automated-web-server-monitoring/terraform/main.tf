@@ -1,3 +1,7 @@
+data "http" "control_node_ip" {
+  url = "https://checkip.amazonaws.com"
+}
+
 data "aws_ami" "ubuntu" {
   most_recent = true
   owners      = ["099720109477"] # Canonical
@@ -68,7 +72,7 @@ resource "aws_security_group" "web" {
     from_port   = 5666
     to_port     = 5666
     protocol    = "tcp"
-    cidr_blocks = [var.control_node_cidr]
+    cidr_blocks = distinct([var.control_node_cidr, "${chomp(data.http.control_node_ip.response_body)}/32"])
   }
 
   egress {
