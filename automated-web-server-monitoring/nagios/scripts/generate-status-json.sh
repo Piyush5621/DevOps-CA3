@@ -167,6 +167,6 @@ with open(out_path, "w", encoding="utf-8") as f:
 PYEOF
 
 if [ -n "$TARGET_HOST" ] && [ -f "$SSH_KEY" ] && [ -f "$OUT_JSON" ]; then
-    scp -i "$SSH_KEY" -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new "$OUT_JSON" "ubuntu@${TARGET_HOST}:/tmp/status.json.new" >/dev/null 2>&1 \
-        && ssh -i "$SSH_KEY" -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new "ubuntu@${TARGET_HOST}" "sudo mv /tmp/status.json.new /var/www/html/status.json && sudo chmod 0644 /var/www/html/status.json" >/dev/null 2>&1 || true
+    scp -i "$SSH_KEY" -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/etc/nagios4/keys/known_hosts "$OUT_JSON" "ubuntu@${TARGET_HOST}:/tmp/status.json.new" >/dev/null 2>&1 \
+        && ssh -i "$SSH_KEY" -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/etc/nagios4/keys/known_hosts "ubuntu@${TARGET_HOST}" "sudo mv /tmp/status.json.new /var/www/html/status.json && sudo chmod 0644 /var/www/html/status.json" >/dev/null 2>&1 || true
 fi

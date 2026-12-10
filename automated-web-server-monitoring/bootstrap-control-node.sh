@@ -12,7 +12,7 @@ echo "=========================================================="
 
 # Update system
 sudo apt-get update -y
-sudo apt-get install -y curl wget gnupg lsb-release unzip git software-properties-common python3 python3-pip
+sudo apt-get install -y curl wget gnupg lsb-release unzip git python3
 
 # Install AWS CLI v2 if not present
 if ! command -v aws &> /dev/null; then
@@ -38,22 +38,15 @@ if ! command -v ansible &> /dev/null; then
     sudo apt-get install -y ansible
 fi
 
-# Install Puppet Agent
-if ! command -v puppet &> /dev/null; then
-    echo "[+] Installing Puppet..."
-    sudo apt-get install -y puppet
-fi
-
 echo "=========================================================="
 echo " Control Node Bootstrap Complete!"
 echo " Terraform: $(terraform version | head -n 1)"
 echo " Ansible:   $(ansible --version | head -n 1)"
-echo " Puppet:    $(puppet --version)"
 echo " AWS CLI:   $(aws --version)"
 echo "=========================================================="
 echo "Next steps:"
 echo "1. Run 'aws configure' with your AWS access credentials"
-echo "2. Run 'cd terraform && terraform init && terraform apply'"
+echo "2. Run 'cd terraform && terraform init && terraform plan -out=tfplan && terraform apply tfplan'"
 echo "3. Run 'cd ../ansible && ansible-playbook playbook.yml'"
 echo "=========================================================="
 

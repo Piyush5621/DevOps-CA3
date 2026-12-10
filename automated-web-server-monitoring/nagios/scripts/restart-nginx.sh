@@ -117,7 +117,7 @@ log_msg "[HEALING] Attempt ${ATTEMPT_COUNT}/${MAX_ATTEMPTS} on ${TARGET_HOST} vi
 
 START_RUN=$(date +%s)
 set +e
-SSH_OUT=$(ssh -i "$HEAL_KEY" -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new "ubuntu@${TARGET_HOST}" "sudo /usr/local/sbin/heal-nginx.sh" 2>&1)
+SSH_OUT=$(ssh -i "$HEAL_KEY" -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/etc/nagios4/keys/known_hosts "ubuntu@${TARGET_HOST}" "sudo /usr/local/sbin/heal-nginx.sh" 2>&1)
 RC=$?
 set -e
 END_RUN=$(date +%s)

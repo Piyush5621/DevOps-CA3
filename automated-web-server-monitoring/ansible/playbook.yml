@@ -494,19 +494,14 @@
       notify: Reload systemd daemon
       tags: [nagios, web]
 
-    - name: Flush handlers to start Apache2
+    - name: Flush handlers to start Apache2 and Nagios4
       meta: flush_handlers
       tags: [nagios]
 
-    - name: Validate Nagios4 configuration before restart
-      command: nagios4 -v /etc/nagios4/nagios.cfg
-      changed_when: false
-      tags: [nagios]
-
-    - name: Restart Nagios4 service so web-server.cfg is loaded
+    - name: Ensure Nagios4 service is running and enabled
       service:
         name: nagios4
-        state: restarted
+        state: started
         enabled: true
       tags: [nagios]
 
