@@ -372,6 +372,17 @@
         mode: '0755'
       tags: [nagios, healing]
 
+    - name: Ensure Nagios can write the control-node healing log
+      file:
+        path: /var/log/nagios-healing.log
+        state: touch
+        owner: nagios
+        group: nagios
+        mode: '0644'
+        access_time: preserve
+        modification_time: preserve
+      tags: [nagios, healing]
+
     - name: Ensure Nagios healing state directory exists
       file:
         path: /var/lib/nagios-healing
